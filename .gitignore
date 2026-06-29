@@ -1,0 +1,7 @@
+# makepkg leftovers, in case I build in this folder
+/src/
+/pkg/
+/mcp-gateway/
+/gopath/
+*.pkg.tar*
+*.log

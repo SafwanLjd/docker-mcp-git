@@ -1,0 +1,59 @@
+name: Publish to AUR
+
+# I use this to keep the AUR version in sync with upstream.
+#
+# The real build runs on each user's machine through the pkgver() function in
+# the PKGBUILD, so the package is never out of date. This workflow only
+# refreshes the version that the AUR shows, which is what non --devel helpers
+# look at to find updates.
+
+on:
+  schedule:
+    - cron: '0 6 * * *'        # every day at 06:00 UTC
+  workflow_dispatch: {}        # manual run button
+  push:
+    branches: [main]
+    paths:
+      - PKGBUILD
+      - .github/workflows/publish-aur.yml
+      - .github/scripts/publish-aur.sh
+
+# I only push to the AUR over SSH here, never back to GitHub.
+permissions:
+  contents: read
+
+# I don't want two publishes racing against the AUR.
+concurrency:
+  group: publish-aur
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install tooling
+        run: pacman -Syu --noconfirm --needed git openssh
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Refresh pkgver and publish to the AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AUR_SSH_PRIVATE_KEY:-}" ]; then
+            echo "::error::Secret AUR_SSH_PRIVATE_KEY is not set. Add the AUR deploy key first." >&2
+            exit 1
+          fi
+
+          # makepkg won't run as root, so I do the work as a normal user.
+          useradd -m builder
+          install -d -m 700 /home/builder/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > /home/builder/.ssh/aur
+          chmod 600 /home/builder/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org > /home/builder/.ssh/known_hosts 2>/dev/null
+          chown -R builder:builder /home/builder/.ssh "$GITHUB_WORKSPACE"
+
+          runuser -u builder -- bash "$GITHUB_WORKSPACE/.github/scripts/publish-aur.sh" "$GITHUB_WORKSPACE"
